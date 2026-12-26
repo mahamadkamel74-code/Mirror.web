@@ -1,0 +1,91 @@
+<!doctype html><html lang="ckb" dir="rtl"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mirror</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef2f8;--card:#fff;--fg:#14213d;--b:#145ac8}
+@media(prefers-color-scheme:dark){:root{--bg:#0c1322;--card:#172137;--fg:#eef2f8}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px;text-align:center}
+section,details{background:var(--card);border-radius:18px;padding:18px}
+button,input,select{font:inherit;padding:10px 14px;border-radius:10px;border:1px solid #8886;margin:4px}
+button{background:var(--b);color:#fff;border:0;cursor:pointer}
+#code{font-size:56px;font-weight:800;letter-spacing:8px;direction:ltr}
+#qr{width:220px;background:#fff;border-radius:12px}
+canvas{width:100%;max-height:80vh;object-fit:contain;background:#000;border-radius:14px}
+canvas:fullscreen{border-radius:0;max-height:100vh}
+[hidden]{display:none!important}
+</style>
+<main>
+<h1>Mirror</h1>
+<section id="wait"><p>لە ئەپەکە ئەم کۆدە بنووسە یان QR سکان بکە</p><div id="code">······</div><img id="qr" alt="QR"><p>کۆدەکە تەنها یەک جار کاردەکات و دوای ٥ خولەک دەگۆڕێت</p></section>
+<section id="view" hidden><canvas></canvas><div>
+<button id="full">پڕ بە شاشە</button><button id="turn">سووڕاندن</button><button id="shot">وێنەگرتن</button><button id="rec">تۆمارکردن</button><button id="stop">پچڕاندن</button><p id="fps"></p></div></section>
+<section id="account"><p id="who">چوونەژوورەوە بکە بۆ پەیوەستبوونی بێ کۆد</p>
+<div id="login"><div id="google"></div><input id="email" type="email" placeholder="ئیمەیڵ" dir="ltr"><button id="send">ناردنی کۆد</button>
+<div id="otpBox" hidden><input id="otp" inputmode="numeric" placeholder="کۆدی ئیمەیڵ"><button id="check">چوونەژوورەوە</button></div></div>
+<button id="out" hidden>چوونەدەرەوە</button></section>
+<details><summary>ڕێکخستن</summary>
+<label>ڕەنگی پاشبنەما <select id="bg"><option value="#000">ڕەش</option><option value="#fff">سپی</option><option value="#0a3">سەوز</option></select></label>
+<label><input type="checkbox" id="beep"> دەنگ کاتی پەیوەستبوون</label></details>
+</main>
+<script>
+const $=id=>document.getElementById(id), cv=document.querySelector('canvas'), g=cv.getContext('2d');
+const forApp=new URLSearchParams(location.search).has('app');
+let ws,turn=0,frames=0,rec,busy=false;
+const save=(k,v)=>{try{localStorage[k]=v}catch{}}, load=k=>{try{return localStorage[k]||''}catch{return''}};
+function connect(){
+  ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws?role=viewer&token=${load('token')}`);
+  ws.onmessage=async e=>{
+    if(typeof e.data==='string'){const m=JSON.parse(e.data);
+      if(m.code){$('code').textContent=m.code;$('qr').src=m.qr;show(false)}
+      if(m.live){show(true);if($('beep').checked){const a=new AudioContext(),o=a.createOscillator();o.connect(a.destination);o.start();o.stop(a.currentTime+.15)}}
+      return}
+    if(busy)return; busy=true;
+    try{const img=await createImageBitmap(e.data),side=turn%2;
+      const w=side?img.height:img.width,h=side?img.width:img.height;
+      if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+      g.save();g.translate(w/2,h/2);g.rotate(turn*Math.PI/2);g.drawImage(img,-img.width/2,-img.height/2);g.restore();frames++}
+    finally{busy=false}
+  };
+  ws.onclose=()=>setTimeout(connect,2000);
+}
+function show(live){$('view').hidden=!live;$('wait').hidden=live;if(!live&&rec?.state==='recording')rec.stop()}
+setInterval(()=>{$('fps').textContent=frames+' FPS';frames=0},1000);
+const file=(url,name)=>{const a=document.createElement('a');a.href=url;a.download=name;a.click()};
+$('full').onclick=()=>cv.requestFullscreen?.();
+$('turn').onclick=()=>turn=(turn+1)%4;
+$('shot').onclick=()=>file(cv.toDataURL(),'mirror.png');
+$('rec').onclick=()=>{
+  if(rec?.state==='recording'){rec.stop();return}
+  const parts=[];rec=new MediaRecorder(cv.captureStream(15));
+  rec.ondataavailable=e=>parts.push(e.data);
+  rec.onstop=()=>{$('rec').textContent='تۆمارکردن';file(URL.createObjectURL(new Blob(parts,{type:rec.mimeType})),'mirror.'+(rec.mimeType.includes('mp4')?'mp4':'webm'))};
+  rec.start();$('rec').textContent='وەستاندنی تۆمار';
+};
+$('stop').onclick=()=>ws.close();
+$('bg').onchange=e=>{cv.style.background=e.target.value;save('bg',e.target.value)};
+$('beep').onchange=e=>save('beep',e.target.checked?'1':'');
+if(load('bg')){$('bg').value=load('bg');cv.style.background=load('bg')}
+$('beep').checked=!!load('beep');
+
+async function post(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d=await r.json();if(!r.ok){alert(d.error);throw 0}return d;
+}
+function account(){const m=load('email');$('login').hidden=!!m;$('out').hidden=!m;if(m)$('who').textContent=m}
+function signedIn(d){
+  if(forApp){location.href='mirror://auth?token='+d.token+'&email='+encodeURIComponent(d.email);return}
+  save('token',d.token);save('email',d.email);account();ws.close();
+}
+$('send').onclick=async()=>{await post('/api/email',{email:$('email').value});$('otpBox').hidden=false};
+$('check').onclick=async()=>signedIn(await post('/api/verify',{email:$('email').value,code:$('otp').value}));
+$('out').onclick=()=>{save('token','');save('email','');location.reload()};
+fetch('/api/config').then(r=>r.json()).then(c=>{
+  if(!c.google)return;
+  const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';
+  s.onload=()=>{google.accounts.id.initialize({client_id:c.google,callback:async r=>signedIn(await post('/api/google',r))});
+    google.accounts.id.renderButton($('google'),{size:'large'})};
+  document.head.append(s);
+});
+if(forApp){$('wait').hidden=true;$('who').textContent='چوونەژوورەوە بۆ ئەپ'}else{account();connect()}
+</script>
